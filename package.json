@@ -1,0 +1,44 @@
+{
+  "name": "vocabulary-mastery",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "ingest:curriculum": "tsx scripts/ingest-curriculum.ts",
+    "ingest:assessments": "tsx scripts/ingest-assessments.ts",
+    "ingest:all": "npm run ingest:curriculum && npm run ingest:assessments",
+    "db:load": "tsx scripts/load-to-supabase.ts",
+    "seed:counsellor": "tsx scripts/seed-counsellor.ts",
+    "fix:rc-keys": "tsx scripts/fix-reading-comp-keys.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.92.0",
+    "@supabase/ssr": "^0.5.2",
+    "@supabase/supabase-js": "^2.45.0",
+    "clsx": "^2.1.1",
+    "dotenv": "^16.4.5",
+    "fast-xml-parser": "^4.5.0",
+    "jszip": "^3.10.1",
+    "next": "14.2.15",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "tailwind-merge": "^2.5.4",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^20.16.10",
+    "@types/react": "^18.3.11",
+    "@types/react-dom": "^18.3.0",
+    "autoprefixer": "^10.4.20",
+    "eslint": "^8.57.1",
+    "eslint-config-next": "14.2.15",
+    "postcss": "^8.4.47",
+    "tailwindcss": "^3.4.13",
+    "tsx": "^4.19.1",
+    "typescript": "^5.6.2"
+  }
+}

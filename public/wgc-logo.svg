@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" fill="none" aria-label="Wallick Global Consulting logo">
+  <!-- Laurel wreath, left -->
+  <g stroke="#1f1d1b" stroke-width="1.6" stroke-linecap="round" fill="none">
+    <path d="M22 22 Q14 30 14 42 Q14 56 22 64" />
+    <path d="M19 28 Q15 28 13 32" />
+    <path d="M17 36 Q13 36 11 40" />
+    <path d="M16 44 Q12 44 11 48" />
+    <path d="M17 52 Q13 53 12 57" />
+    <path d="M20 60 Q15 61 14 64" />
+  </g>
+  <!-- Laurel wreath, right -->
+  <g stroke="#1f1d1b" stroke-width="1.6" stroke-linecap="round" fill="none">
+    <path d="M58 22 Q66 30 66 42 Q66 56 58 64" />
+    <path d="M61 28 Q65 28 67 32" />
+    <path d="M63 36 Q67 36 69 40" />
+    <path d="M64 44 Q68 44 69 48" />
+    <path d="M63 52 Q67 53 68 57" />
+    <path d="M60 60 Q65 61 66 64" />
+  </g>
+  <!-- Building -->
+  <g fill="#A52933" stroke="#A52933">
+    <!-- Roof triangle -->
+    <polygon points="40,18 28,28 52,28" />
+    <!-- Pediment / spire dot -->
+    <circle cx="40" cy="14" r="1.6" fill="#1f1d1b" stroke="none" />
+    <line x1="40" y1="14" x2="40" y2="18" stroke="#1f1d1b" stroke-width="1.4" />
+    <!-- Base/step -->
+    <rect x="24" y="60" width="32" height="4" />
+    <!-- Body / columns -->
+    <rect x="26" y="30" width="3.5" height="30" fill="#FFFFFF" stroke-width="1.4" />
+    <rect x="32" y="30" width="3.5" height="30" fill="#FFFFFF" stroke-width="1.4" />
+    <rect x="38" y="30" width="3.5" height="30" fill="#FFFFFF" stroke-width="1.4" />
+    <rect x="44" y="30" width="3.5" height="30" fill="#FFFFFF" stroke-width="1.4" />
+    <rect x="50" y="30" width="3.5" height="30" fill="#FFFFFF" stroke-width="1.4" />
+    <!-- Top architrave -->
+    <rect x="24" y="28" width="32" height="2.5" />
+  </g>
+</svg>
