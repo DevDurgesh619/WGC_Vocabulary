@@ -196,7 +196,9 @@ CREATE TABLE IF NOT EXISTS public.quiz_attempts (
   total_score     numeric,                       -- null until graded
   max_score       integer NOT NULL,
   status          attempt_status NOT NULL DEFAULT 'in_progress',
-  attempt_number  integer NOT NULL DEFAULT 1
+  attempt_number  integer NOT NULL DEFAULT 1,
+  tab_switches    integer NOT NULL DEFAULT 0,  -- proctored: count of visibility losses
+  revealed        boolean NOT NULL DEFAULT false  -- student has chosen to see the answer key
 );
 
 CREATE TABLE IF NOT EXISTS public.quiz_answers (

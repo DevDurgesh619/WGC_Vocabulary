@@ -138,7 +138,12 @@ Save the file. `.env.local` is in `.gitignore` and never gets pushed to GitHub.
 
 In Supabase Dashboard → **SQL Editor → New query** → paste the entire contents of `db/schema.sql` → click **Run**. You should see "Success. No rows returned." That creates the 15 tables, the enums, indexes, the `auth.users → profiles` trigger, the row-level security policies, and seeds the 5 phases.
 
-> **If you set up Supabase before May 2026:** you also need to apply the May 2026 migration that adds `students.grade` + `students.mobile` columns and widens the auth trigger to read Google's `name` metadata field. Paste `db/migrations/2026-05-add-student-grade-mobile.sql` into the SQL Editor and Run. It's idempotent.
+> **If you set up Supabase before May 2026:** apply all three May 2026 migrations in order:
+> 1. `db/migrations/2026-05-add-student-grade-mobile.sql` — adds `students.grade` + `students.mobile`, widens the auth trigger to read Google's `name` metadata field.
+> 2. `db/migrations/2026-05-add-attempt-tab-switches.sql` — adds `quiz_attempts.tab_switches` so proctored attempts can record tab-switch counts.
+> 3. `db/migrations/2026-05-add-attempt-revealed.sql` — adds `quiz_attempts.revealed` so the answer-key review can be gated until the student is committed to their score.
+>
+> All three are idempotent — paste each into Supabase SQL Editor and Run.
 
 > **To start fresh later** (only do this if you have no real students yet): scroll to the bottom of `db/schema.sql`, uncomment the "TO REBUILD CLEANLY" block, run it, then re-run the rest of the file. This wipes all student data.
 
@@ -225,12 +230,45 @@ In both flows, the student lands on `/dashboard`, which shows today's lesson bas
 
 - **`/admin`** — your home base. Shows the roster (Day, last sign-in, last test score, risk flags), the grading queue, and add-student form.
 - **`/admin/students/[id]`** — drill-down per student. Set day overrides, switch schedule modes, mark risk flags resolved, reset passwords, view attempt history with section breakdowns, see struggle words, download CSV, generate a printable report.
+- **`/admin/students/[id]/attempts/[attemptId]`** — open any past attempt to see every question with the student's answer, the correct answer, marks awarded, and any LLM/counsellor feedback. A "tab switches" badge at the top shows how many times the student left the tab during the test (green = clean, amber = 1-2, red = 3+).
 - **`/admin/grading`** — queue of LLM-graded essay answers awaiting your confirmation. Accept the LLM score or override. Once you confirm, the student's `total_score` is finalized and reflected in their progress view.
 
 ### Student
 
 - **`/dashboard`** — today's lesson (clusters, word tables, memory hooks, sample sentences) plus a CTA to take the quiz or test for that day. A "Yesterday's quiz" panel lets them re-practise the previous day's words.
-- **`/dashboard/progress`** — their stats: streak, words mastered, average scores by quiz kind, recent attempts.
+- **`/dashboard/library`** — browse every day in the 150-day curriculum. Pagination + jump-to-day input + an expandable grid of all 150 days. Read-only; doesn't advance the student's schedule.
+- **`/dashboard/progress`** — their stats: streak, words mastered, average scores by quiz kind, recent attempts. Each attempt row links to a per-question review showing what was right, wrong, and why.
+
+### Quiz attempts and the answer-key gate
+
+Daily quizzes allow up to **3 attempts** per quiz. Weekly tests, phase comprehensives, and the final mastery exam are **one-shot** (per the curriculum's tone) — once submitted, the student can't retake without your reset.
+
+Critically, the answer key is **hidden** from the student until they're committed:
+
+- After submitting a daily quiz, the result page shows the score and ✓/✗ per question — but **not** which option was correct. This stops elimination-attacks on retake #2 and #3.
+- The student can either (a) keep retaking, or (b) click **Finish & reveal answers** on the inline result or attempt-review page. Revealing forfeits any remaining retakes.
+- After the 3rd attempt (or after a reveal), the per-question review shows the full answer key, with green / red rings on each option and feedback for essay questions.
+
+Tests (weekly / phase / final) are one-shot, so the review is unlocked immediately after submission.
+
+Progress page averages use **the best attempt per quiz**, not all attempts — so a student who scores 4/5 then 3/5 on retake doesn't see their average drop. The counsellor drill-down still shows every attempt (audit trail).
+
+If a student needs to retake a locked quiz (or a test), open `/admin/students/[id]/attempts/[attemptId]` and click **Reset (delete N attempts)**. That deletes every attempt for that quiz so the student can start fresh.
+
+### Proctoring (anti-cheat on tests)
+
+While a student is taking a quiz or test, switching tabs, minimising the browser, or losing focus is **detected** (Page Visibility API + window blur). Each event:
+
+1. Pops up a full-screen "You left the test" overlay that pauses interaction until they click **Resume**.
+2. Increments a counter that's posted with the submitted attempt.
+3. Shows up on the counsellor's view of that attempt as a colour-coded badge (green / amber / red).
+
+The counsellor sees the count on `/admin/students/[id]` (inline in the attempt history) and on the per-attempt review page. There's no auto-fail; the policy is *deterrence + audit log*.
+
+Caveats worth knowing:
+- The Page Visibility API does **not** fire when the student opens browser DevTools (the tab is still considered "visible"). Answer keys are not in the client bundle, so DevTools shows nothing useful anyway.
+- iOS Safari fires visibility-loss aggressively (notification banners, control center). Weight tab-switch counts more heavily for desktop attempts than mobile.
+- A student can close the tab outright; the browser shows its native "Leave site?" dialog but doesn't block the close. The submitted-attempt count is the audit trail.
 
 ### Risk flags (counsellor visibility, invisible to students)
 

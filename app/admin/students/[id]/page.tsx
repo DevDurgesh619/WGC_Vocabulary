@@ -60,7 +60,7 @@ export default async function StudentDetailPage({
     admin
       .from("quiz_attempts")
       .select(
-        "id, total_score, max_score, status, submitted_at, attempt_number, quizzes!inner(kind, title)",
+        "id, total_score, max_score, status, submitted_at, attempt_number, tab_switches, quizzes!inner(kind, title)",
       )
       .eq("student_id", studentId)
       .order("submitted_at", { ascending: false }),
@@ -368,8 +368,13 @@ export default async function StudentDetailPage({
               {(attemptsRes.data ?? []).map((a) => {
                 const q = a.quizzes as unknown as { kind: string; title: string };
                 const secs = sectionByAttempt.get(a.id as number);
+                const switches = (a.tab_switches as number | null) ?? 0;
                 return (
                   <li key={a.id} className="py-3">
+                    <a
+                      href={`/admin/students/${studentId}/attempts/${a.id}`}
+                      className="-mx-2 block rounded px-2 py-1 hover:bg-slate-50"
+                    >
                     <div className="flex items-baseline justify-between gap-2">
                       <div>
                         <p className="font-medium text-slate-900">{q.title}</p>
@@ -383,6 +388,17 @@ export default async function StudentDetailPage({
                               {(a.status as string).replace("_", " ")}
                             </span>
                           )}
+                          {switches > 0 && (
+                            <span
+                              className={`ml-2 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                switches <= 2
+                                  ? "bg-amber-100 text-amber-800"
+                                  : "bg-red-100 text-red-800"
+                              }`}
+                            >
+                              {switches} leave{switches === 1 ? "" : "s"}
+                            </span>
+                          )}
                         </p>
                       </div>
                       <p className="text-base text-slate-900">
@@ -390,6 +406,7 @@ export default async function StudentDetailPage({
                         {a.max_score}
                       </p>
                     </div>
+                    </a>
                     {secs && secs.size > 1 && (
                       <ul className="mt-2 flex flex-wrap gap-2 text-xs text-slate-600">
                         {[...secs.entries()].map(([sec, v]) => (

@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { QuizForm, type ClientQuestion } from "./quiz-form";
+import { getQuizState, maxAttemptsFor } from "@/lib/quiz-policy";
 
 export const dynamic = "force-dynamic";
 
@@ -50,6 +51,13 @@ export default async function QuizPage({
     );
   }
 
+  // If the student has used all attempts (or revealed early), bounce them
+  // to the latest attempt's review — no point re-rendering an unsubmittable form.
+  const state = await getQuizState(supabase, user.id, quiz.id as number, "daily");
+  if (state.locked && state.attempts.length > 0) {
+    redirect(`/dashboard/attempts/${state.attempts[0].id}`);
+  }
+
   const { data: questions } = await supabase
     .from("quiz_questions")
     .select("id, prompt, marks, payload, display_order")
@@ -81,6 +89,8 @@ export default async function QuizPage({
         <p className="mt-1 text-sm text-slate-500">
           {quiz.total_marks} marks
           {quiz.time_limit_minutes ? ` · ${quiz.time_limit_minutes} min suggested` : ""}
+          {" · "}
+          Attempt {state.attempts_used + 1} of {maxAttemptsFor("daily")}
         </p>
 
         <div className="mt-8">

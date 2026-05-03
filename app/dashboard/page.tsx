@@ -5,6 +5,7 @@ import { SiteHeader } from "@/components/site-header";
 import { LessonView } from "@/components/lesson-view";
 import { resolveTodayDayNumber } from "@/lib/schedule";
 import { fetchLessonByDayNumber } from "@/lib/lessons";
+import { getQuizState, maxAttemptsFor } from "@/lib/quiz-policy";
 import { MarkCompleteButton } from "./mark-complete-button";
 
 export const dynamic = "force-dynamic";
@@ -72,6 +73,11 @@ export default async function DashboardPage() {
 
   const isCurriculumDone = resolved.day_number === 150 && alreadyCompleted;
 
+  // Quiz state for today's quiz (if any) — drives locked vs. retake CTAs.
+  const todayState = quiz
+    ? await getQuizState(supabase, user.id, quiz.id as number, quiz.kind as string)
+    : null;
+
   // Yesterday's daily quiz, if any, with the student's best attempt — so they
   // can re-practise the previous day's words after the dashboard advances.
   const prevDayNumber = lesson.day_number - 1;
@@ -80,6 +86,10 @@ export default async function DashboardPage() {
     title: string;
     best_score: number | null;
     max_score: number;
+    locked: boolean;
+    attempts_used: number;
+    attempts_remaining: number;
+    latest_attempt_id: number | null;
   } | null = null;
   if (prevDayNumber >= 1) {
     const { data: prev } = await supabase
@@ -89,19 +99,21 @@ export default async function DashboardPage() {
       .eq("days.day_number", prevDayNumber)
       .maybeSingle();
     if (prev) {
-      const { data: bestAttempt } = await supabase
-        .from("quiz_attempts")
-        .select("total_score")
-        .eq("student_id", user.id)
-        .eq("quiz_id", prev.id)
-        .order("total_score", { ascending: false })
-        .limit(1)
-        .maybeSingle();
+      const prevState = await getQuizState(
+        supabase,
+        user.id,
+        prev.id as number,
+        "daily",
+      );
       prevQuiz = {
         day_number: (prev.days as unknown as { day_number: number }).day_number,
         title: prev.title as string,
-        best_score: (bestAttempt?.total_score as number | null) ?? null,
+        best_score: prevState.best_score,
         max_score: prev.total_marks as number,
+        locked: prevState.locked,
+        attempts_used: prevState.attempts_used,
+        attempts_remaining: prevState.attempts_remaining,
+        latest_attempt_id: prevState.attempts[0]?.id ?? null,
       };
     }
   }
@@ -111,6 +123,12 @@ export default async function DashboardPage() {
       <SiteHeader
         rightSlot={
           <>
+            <a
+              href="/dashboard/library"
+              className="text-sm font-medium text-brand hover:underline"
+            >
+              Word library
+            </a>
             <Link
               href="/dashboard/progress"
               className="text-sm font-medium text-brand hover:underline"
@@ -165,7 +183,14 @@ export default async function DashboardPage() {
               You&rsquo;ve reached the end of the 150-day curriculum. Great work.
             </p>
           ) : quiz?.kind === "daily" ? (
-            <DailyQuizCta dayNumber={lesson.day_number} alreadyCompleted={alreadyCompleted} />
+            <DailyQuizCta
+              dayNumber={lesson.day_number}
+              alreadyCompleted={alreadyCompleted}
+              locked={todayState?.locked ?? false}
+              attemptsUsed={todayState?.attempts_used ?? 0}
+              attemptsRemaining={todayState?.attempts_remaining ?? maxAttemptsFor("daily")}
+              latestAttemptId={todayState?.attempts[0]?.id ?? null}
+            />
           ) : quiz ? (
             <TestCta
               kind={quiz.kind}
@@ -173,6 +198,8 @@ export default async function DashboardPage() {
               totalMarks={quiz.total_marks}
               dayNumber={lesson.day_number}
               alreadyCompleted={alreadyCompleted}
+              locked={todayState?.locked ?? false}
+              latestAttemptId={todayState?.attempts[0]?.id ?? null}
             />
           ) : (
             <NoQuizCta dayId={lesson.id} alreadyCompleted={alreadyCompleted} />
@@ -193,6 +220,10 @@ function PreviousQuizPanel({
     title: string;
     best_score: number | null;
     max_score: number;
+    locked: boolean;
+    attempts_used: number;
+    attempts_remaining: number;
+    latest_attempt_id: number | null;
   };
 }) {
   return (
@@ -209,19 +240,31 @@ function PreviousQuizPanel({
                 {" "}· Best score:{" "}
                 <span className="font-medium text-slate-800">
                   {quiz.best_score}/{quiz.max_score}
-                </span>
+                </span>{" "}
+                · {quiz.attempts_used} attempt{quiz.attempts_used === 1 ? "" : "s"}
               </>
             ) : (
               " · Not attempted yet"
             )}
           </p>
         </div>
-        <Link
-          href={{ pathname: "/dashboard/quiz", query: { day: quiz.day_number } }}
-          className="rounded-md border border-slate-300 bg-white px-3 py-2 text-center text-sm font-medium text-slate-700 hover:bg-slate-100"
-        >
-          {quiz.best_score != null ? "Retake" : "Take it"}
-        </Link>
+        {quiz.locked && quiz.latest_attempt_id != null ? (
+          <a
+            href={`/dashboard/attempts/${quiz.latest_attempt_id}`}
+            className="rounded-md border border-slate-300 bg-white px-3 py-2 text-center text-sm font-medium text-slate-700 hover:bg-slate-100"
+          >
+            View answers
+          </a>
+        ) : (
+          <Link
+            href={{ pathname: "/dashboard/quiz", query: { day: quiz.day_number } }}
+            className="rounded-md border border-slate-300 bg-white px-3 py-2 text-center text-sm font-medium text-slate-700 hover:bg-slate-100"
+          >
+            {quiz.best_score != null
+              ? `Retake (${quiz.attempts_remaining} left)`
+              : "Take it"}
+          </Link>
+        )}
       </div>
     </section>
   );
@@ -230,9 +273,17 @@ function PreviousQuizPanel({
 function DailyQuizCta({
   dayNumber,
   alreadyCompleted,
+  locked,
+  attemptsUsed,
+  attemptsRemaining,
+  latestAttemptId,
 }: {
   dayNumber: number;
   alreadyCompleted: boolean;
+  locked: boolean;
+  attemptsUsed: number;
+  attemptsRemaining: number;
+  latestAttemptId: number | null;
 }) {
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -240,19 +291,40 @@ function DailyQuizCta({
         <h3 className="text-base font-semibold text-brand">Today&rsquo;s quiz</h3>
         <p className="mt-1 text-sm text-slate-500">
           5 questions on yesterday&rsquo;s words. Score 4 out of 5 to pass.
+          {attemptsUsed > 0 && (
+            <>
+              {" "}· {attemptsUsed} attempt{attemptsUsed === 1 ? "" : "s"} used.
+            </>
+          )}
         </p>
-        {alreadyCompleted && (
+        {alreadyCompleted && !locked && (
           <p className="mt-1 text-xs text-green-700">
             Lesson already marked complete. Retakes are recorded as new attempts.
           </p>
         )}
+        {locked && (
+          <p className="mt-1 text-xs text-slate-600">
+            All attempts used. Ask your counsellor to reset if you need to retry.
+          </p>
+        )}
       </div>
-      <Link
-        href={{ pathname: "/dashboard/quiz", query: { day: dayNumber } }}
-        className="rounded-md bg-brand px-4 py-2 text-center text-sm font-medium text-white hover:bg-brand/90"
-      >
-        {alreadyCompleted ? "Retake quiz" : "Start quiz"}
-      </Link>
+      {locked && latestAttemptId != null ? (
+        <a
+          href={`/dashboard/attempts/${latestAttemptId}`}
+          className="rounded-md bg-brand px-4 py-2 text-center text-sm font-medium text-white hover:bg-brand/90"
+        >
+          View answers
+        </a>
+      ) : (
+        <Link
+          href={{ pathname: "/dashboard/quiz", query: { day: dayNumber } }}
+          className="rounded-md bg-brand px-4 py-2 text-center text-sm font-medium text-white hover:bg-brand/90"
+        >
+          {attemptsUsed === 0
+            ? "Start quiz"
+            : `Retake quiz (${attemptsRemaining} left)`}
+        </Link>
+      )}
     </div>
   );
 }
@@ -289,13 +361,17 @@ function TestCta({
   title,
   totalMarks,
   dayNumber,
-  alreadyCompleted,
+  alreadyCompleted: _alreadyCompleted,
+  locked,
+  latestAttemptId,
 }: {
   kind: string;
   title: string;
   totalMarks: number;
   dayNumber: number;
   alreadyCompleted: boolean;
+  locked: boolean;
+  latestAttemptId: number | null;
 }) {
   const label =
     kind === "weekly"
@@ -308,16 +384,30 @@ function TestCta({
       <div>
         <h3 className="text-base font-semibold text-brand">{title}</h3>
         <p className="mt-1 text-sm text-slate-500">
-          {label} · {totalMarks} marks. Open-ended answers are graded by your
-          counsellor (with LLM assistance) after submission.
+          {label} · {totalMarks} marks. One-shot — open-ended answers are
+          graded by your counsellor (with LLM assistance) after submission.
         </p>
+        {locked && (
+          <p className="mt-1 text-xs text-slate-600">
+            Already submitted. Ask your counsellor to reset if you need to retake.
+          </p>
+        )}
       </div>
-      <Link
-        href={{ pathname: "/dashboard/test", query: { day: dayNumber } }}
-        className="rounded-md bg-brand px-4 py-2 text-center text-sm font-medium text-white hover:bg-brand/90"
-      >
-        {alreadyCompleted ? "Retake test" : "Start test"}
-      </Link>
+      {locked && latestAttemptId != null ? (
+        <a
+          href={`/dashboard/attempts/${latestAttemptId}`}
+          className="rounded-md bg-brand px-4 py-2 text-center text-sm font-medium text-white hover:bg-brand/90"
+        >
+          View results
+        </a>
+      ) : (
+        <Link
+          href={{ pathname: "/dashboard/test", query: { day: dayNumber } }}
+          className="rounded-md bg-brand px-4 py-2 text-center text-sm font-medium text-white hover:bg-brand/90"
+        >
+          Start test
+        </Link>
+      )}
     </div>
   );
 }

@@ -4,18 +4,21 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { markLessonComplete } from "@/lib/progress";
+import { getQuizState } from "@/lib/quiz-policy";
 
 export type SubmitResult =
   | {
       ok: true;
+      attempt_id: number;
       score: number;
       total: number;
       day_number: number;
+      attempts_remaining: number;
+      locked: boolean;
       breakdown: {
         question_id: number;
         prompt: string;
         your_answer: string;
-        correct_answer: string;
         correct: boolean;
       }[];
     }
@@ -24,6 +27,10 @@ export type SubmitResult =
 export async function submitQuizAction(formData: FormData): Promise<SubmitResult> {
   const quizId = Number(formData.get("quiz_id"));
   const dayId = Number(formData.get("day_id"));
+  const tabSwitchesRaw = Number(formData.get("tab_switches"));
+  const tabSwitches = Number.isFinite(tabSwitchesRaw) && tabSwitchesRaw >= 0
+    ? Math.min(Math.floor(tabSwitchesRaw), 9999)
+    : 0;
   if (!Number.isFinite(quizId) || !Number.isFinite(dayId)) {
     return { ok: false, error: "Bad quiz or day id." };
   }
@@ -67,6 +74,19 @@ export async function submitQuizAction(formData: FormData): Promise<SubmitResult
     return { ok: false, error: `Quiz lookup failed: ${quizErr?.message}` };
   }
   const dayNumber = (quiz.days as unknown as { day_number: number }).day_number;
+  const quizKind = (quiz.kind as string) ?? "daily";
+
+  // Enforce per-quiz attempt limit (daily=3, tests=1).
+  const state = await getQuizState(admin, user.id, quizId, quizKind);
+  if (state.locked) {
+    return {
+      ok: false,
+      error:
+        state.attempts_used >= state.max_attempts
+          ? `You've used all ${state.max_attempts} attempt${state.max_attempts === 1 ? "" : "s"} for this quiz. Ask your counsellor to reset it.`
+          : "You revealed the answers — this quiz is locked. Ask your counsellor to reset it.",
+    };
+  }
 
   const { data: questions, error: qErr } = await admin
     .from("quiz_questions")
@@ -92,11 +112,12 @@ export async function submitQuizAction(formData: FormData): Promise<SubmitResult
       question_id: q.id as number,
       prompt: q.prompt as string,
       your_answer: submitted,
-      correct_answer: correctKey,
       correct,
     });
     responses.push({ question_id: q.id as number, response: submitted, correct });
   }
+  // Note: correct_answer intentionally omitted from breakdown so the inline
+  // result page doesn't leak the answer key on retake.
 
   // Determine attempt_number.
   const { data: prev } = await admin
@@ -122,6 +143,7 @@ export async function submitQuizAction(formData: FormData): Promise<SubmitResult
       max_score: total,
       status: "graded",
       attempt_number: attemptNumber,
+      tab_switches: tabSwitches,
     })
     .select("id")
     .single();
@@ -155,8 +177,61 @@ export async function submitQuizAction(formData: FormData): Promise<SubmitResult
     return { ok: false, error: (err as Error).message };
   }
 
+  // After this insert: attempts_used = state.attempts_used + 1.
+  const attemptsUsedNow = state.attempts_used + 1;
+  const attemptsRemainingNow = Math.max(0, state.max_attempts - attemptsUsedNow);
+  const lockedNow = attemptsUsedNow >= state.max_attempts;
+
   revalidatePath("/dashboard");
-  return { ok: true, score, total, day_number: dayNumber, breakdown };
+  return {
+    ok: true,
+    attempt_id: attempt.id as number,
+    score,
+    total,
+    day_number: dayNumber,
+    attempts_remaining: attemptsRemainingNow,
+    locked: lockedNow,
+    breakdown,
+  };
+}
+
+/**
+ * Marks the student's most-recent attempt on this quiz as `revealed=true`,
+ * which unlocks the answer-key review page. The student forfeits any
+ * remaining retakes — by design.
+ */
+export async function revealAnswersAction(
+  attemptId: number,
+): Promise<{ ok: true; attempt_id: number } | { ok: false; error: string }> {
+  if (!Number.isFinite(attemptId)) {
+    return { ok: false, error: "Bad attempt id." };
+  }
+  const supabase = createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Not signed in." };
+
+  const admin = createAdminClient();
+  const { data: attempt } = await admin
+    .from("quiz_attempts")
+    .select("id, student_id")
+    .eq("id", attemptId)
+    .maybeSingle();
+  if (!attempt) return { ok: false, error: "Attempt not found." };
+  if (attempt.student_id !== user.id) {
+    return { ok: false, error: "Not your attempt." };
+  }
+
+  const { error } = await admin
+    .from("quiz_attempts")
+    .update({ revealed: true })
+    .eq("id", attemptId);
+  if (error) return { ok: false, error: error.message };
+
+  revalidatePath("/dashboard");
+  revalidatePath(`/dashboard/attempts/${attemptId}`);
+  return { ok: true, attempt_id: attemptId };
 }
 
 function normalizeAnswer(answerKey: unknown): string {

@@ -12,6 +12,7 @@ import {
   queueForLlm,
 } from "@/lib/grade";
 import { computeRiskFlags } from "@/lib/risk";
+import { getQuizState } from "@/lib/quiz-policy";
 
 export type TestSubmitResult =
   | {
@@ -33,6 +34,10 @@ export async function submitTestAction(
 ): Promise<TestSubmitResult> {
   const quizId = Number(formData.get("quiz_id"));
   const dayId = Number(formData.get("day_id"));
+  const tabSwitchesRaw = Number(formData.get("tab_switches"));
+  const tabSwitches = Number.isFinite(tabSwitchesRaw) && tabSwitchesRaw >= 0
+    ? Math.min(Math.floor(tabSwitchesRaw), 9999)
+    : 0;
   if (!Number.isFinite(quizId) || !Number.isFinite(dayId)) {
     return { ok: false, error: "Bad quiz or day id." };
   }
@@ -65,6 +70,21 @@ export async function submitTestAction(
   }
 
   const admin = createAdminClient();
+
+  // Tests are one-shot per CLAUDE.md Q4. Counsellor can reset from admin.
+  const { data: quizMeta } = await admin
+    .from("quizzes")
+    .select("kind")
+    .eq("id", quizId)
+    .maybeSingle();
+  const quizKind = (quizMeta?.kind as string) ?? "weekly";
+  const state = await getQuizState(admin, user.id, quizId, quizKind);
+  if (state.locked) {
+    return {
+      ok: false,
+      error: `You've already taken this test (one-shot). Ask your counsellor to reset it if needed.`,
+    };
+  }
 
   const { data: questions, error: qErr } = await admin
     .from("quiz_questions")
@@ -157,6 +177,7 @@ export async function submitTestAction(
       max_score: totalMax,
       status,
       attempt_number: attemptNumber,
+      tab_switches: tabSwitches,
     })
     .select("id")
     .single();

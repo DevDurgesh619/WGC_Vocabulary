@@ -140,3 +140,34 @@ export async function resolveRiskFlagAction(formData: FormData): Promise<Result>
   revalidatePath("/admin");
   return { ok: true };
 }
+
+/**
+ * Counsellor reset: deletes ALL attempts (and their answers, via FK cascade)
+ * for a single (student, quiz) pair. The student can retake from scratch.
+ * Word-mastery rows are intentionally not reverted — that's accumulated
+ * practice signal across the program, not per-quiz.
+ */
+export async function resetQuizForStudentAction(
+  formData: FormData,
+): Promise<Result> {
+  const auth = await requireCounsellor();
+  if ("error" in auth) return { ok: false, error: auth.error };
+
+  const studentId = String(formData.get("student_id") ?? "");
+  const quizId = Number(formData.get("quiz_id"));
+  if (!studentId || !Number.isFinite(quizId)) {
+    return { ok: false, error: "Missing student or quiz id." };
+  }
+
+  const admin = createAdminClient();
+  const { error } = await admin
+    .from("quiz_attempts")
+    .delete()
+    .eq("student_id", studentId)
+    .eq("quiz_id", quizId);
+  if (error) return { ok: false, error: error.message };
+
+  revalidatePath(`/admin/students/${studentId}`);
+  revalidatePath(`/admin`);
+  return { ok: true };
+}

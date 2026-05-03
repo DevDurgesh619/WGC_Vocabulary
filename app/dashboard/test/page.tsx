@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { TestForm, type ClientQuestion, type ClientSection } from "./test-form";
+import { getQuizState } from "@/lib/quiz-policy";
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +47,17 @@ export default async function TestPage({
         </div>
       </main>
     );
+  }
+
+  // Tests are one-shot: if already taken, send to the attempt review.
+  const state = await getQuizState(
+    supabase,
+    user.id,
+    quiz.id as number,
+    quiz.kind as string,
+  );
+  if (state.locked && state.attempts.length > 0) {
+    redirect(`/dashboard/attempts/${state.attempts[0].id}`);
   }
 
   const { data: questions } = await supabase

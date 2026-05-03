@@ -2,8 +2,8 @@
 
 > Living plan document for the Vocabulary Mastery Dashboard. Updated after every meaningful change. This is how state survives across chats.
 
-**Last updated:** 2026-05-01
-**Current phase:** Phase 6 + brand/Google-auth follow-on complete in code. Site is now WGC-branded (maroon palette, italic-serif "Wallick Global Consulting" wordmark, building+laurel logo, cream surface), students sign up via Google with a 3-field onboarding form, schema gained `students.grade` + `students.mobile`. Brand pass effectively done; only "real WGC logo asset", mobile QA on a real device, and first-real-student onboarding remain as counsellor tasks.
+**Last updated:** 2026-05-03
+**Current phase:** Phase 6 follow-on #3 complete in code — quiz attempt limits + answer-key gate. Daily quizzes capped at 3 attempts (weekly/phase/final = 1, one-shot per CLAUDE.md Q4). Answer key hidden on the inline submit result and on the attempt-review page until the student is "locked" (max attempts used OR explicitly revealed via "Finish & reveal answers" — forfeits remaining retakes). Progress page averages now use best score per quiz, and "Recent attempts" is grouped one-row-per-quiz. Counsellor can reset any quiz from the per-attempt review page (deletes all attempts for that student×quiz pair). Schema gained `quiz_attempts.revealed`. Counsellor still owes brand-asset/mobile-QA/first-student tasks plus three May 2026 migrations: grade+mobile, tab_switches, revealed.
 **Working title:** "Vocabulary Mastery" (real brand name TBD by counsellor)
 
 ---
@@ -315,6 +315,80 @@ Row-level security: students can only read their own rows; counsellors can read 
 ## 7. Progress Log
 
 > Append a dated entry here every time something meaningful changes. Newest at the top.
+
+**2026-05-03 (Phase 6 follow-on #3 — attempt limits + answer-key gate)** — Counsellor flagged two cheating vectors: (a) unlimited retakes let a student grind a 5-MCQ quiz to 5/5; (b) the new attempt-review page (and the existing inline submit result) showed the correct answer right after submit, so a student could submit, peek, and retake with all answers known. Built:
+
+- **Schema** — `db/migrations/2026-05-add-attempt-revealed.sql` adds `quiz_attempts.revealed boolean NOT NULL DEFAULT false`. Idempotent. `db/schema.sql` mirrors it.
+- **Central policy helper** — new `lib/quiz-policy.ts` with `MAX_ATTEMPTS = { daily: 3, weekly: 1, phase: 1, final: 1 }` and `getQuizState(supabase, studentId, quizId, kind)` returning `{ attempts, attempts_used, attempts_remaining, locked, best_attempt, best_score }`. `locked = attempts_used >= max OR any attempt.revealed`. Used by submit actions, dashboard CTA, quiz/test pages, and the attempt review page so all five surfaces agree on the same lock state.
+- **Submit gates** — `submitQuizAction` and `submitTestAction` call `getQuizState` before insert and refuse with friendly messages if the quiz is locked. `submitQuizAction` also returns `{ attempt_id, attempts_remaining, locked }` so the result UI can render the right CTAs.
+- **Inline result UI** (`quiz-form.tsx`) — no longer shows `Correct: X` for wrong answers (the `correct_answer` field was dropped from `SubmitResult["breakdown"]`). Per-question card now shows just ✓ Correct / ✗ Incorrect. Below the breakdown: amber callout explaining the answer key is hidden + retakes-remaining count + "Finish & reveal answers" button (calls new `revealAnswersAction`). When the attempt is locked (max used), the callout becomes "answer key now unlocked on the review page" with a **View detailed answers** link.
+- **Reveal action** — new `revealAnswersAction(attemptId)` in `app/dashboard/quiz/actions.ts`. Sets `revealed=true` on the most recent attempt (verified by `student_id == auth.uid()`) and revalidates `/dashboard` + `/dashboard/attempts/{id}`.
+- **Attempt-review page** (`app/dashboard/attempts/[id]/page.tsx`) — wraps the existing `<AttemptReview>` in a lock check. If the quiz is still open (daily quiz with retakes left, no reveal), shows a `<LockedReviewStub>` panel: "Answer key hidden — finish your attempts to see what was right" with the best-score-so-far + a `<RevealAnswersButton>` (client component, confirms before flipping `revealed`). Tests are always locked-by-default (one-shot), so review unlocks immediately.
+- **Quiz/test pages** — `app/dashboard/quiz/page.tsx` and `app/dashboard/test/page.tsx` now redirect to `/dashboard/attempts/{latestId}` when the student opens a locked quiz/test, and the quiz page shows "Attempt N of 3" in the header. Prevents a confusing "the form is here but the submit button errors" experience.
+- **Dashboard CTAs** (`app/dashboard/page.tsx`) — the today's-quiz CTA is now `<DailyQuizCta>` with locked/unlocked variants: "Start quiz" → "Retake quiz (N left)" → "View answers" once locked. Same for `<TestCta>` (one-shot wording: "Already submitted. Ask your counsellor to reset if you need to retake."). The yesterday's-quiz panel also flips to "View answers" when locked. All driven by a single `getQuizState` lookup performed during the dashboard render.
+- **Progress page** (`app/dashboard/progress/page.tsx`) — major rewrite of the bottom half:
+  - "Recent attempts" → "Recent quizzes". Grouped by `quiz_id`. Shows the best score per quiz with `(N attempts)` annotation. Clicking opens the *best* attempt's review page.
+  - "Average score" now uses `best_score / max_score` per quiz, summed by kind. Annotation reads "best of N quizzes" instead of "across N attempts". Eliminates the dilution of a strong first attempt by a weak retake.
+- **Counsellor reset** — new `resetQuizForStudentAction` in `app/admin/students/[id]/actions.ts`. Counsellor-only. Deletes all `quiz_attempts` for a (student_id, quiz_id) pair (FK cascades through `quiz_answers`). Word-mastery rows are NOT reverted — that's accumulated practice signal and the reset is rare enough that the noise is acceptable. UI: new `<ResetQuizButton>` client component on `/admin/students/[id]/attempts/[attemptId]`, gated by `confirm()`. Also surfaces "N attempts on this quiz" so the counsellor knows what they're deleting.
+- **Docs** — README §5 now lists three May 2026 migrations. README §10 has a new "Quiz attempts and the answer-key gate" subsection explaining the 3-attempt cap, the locked/reveal flow, the best-score averaging, and the counsellor reset path.
+
+**Why warn-don't-block still holds:** CLAUDE.md §2.1 says daily quizzes warn but don't block lesson advance. We don't change that — `markLessonComplete` still fires on the first submit. The cap is on *retakes*, not on whether the student moves to the next day.
+
+**Why word_mastery isn't reverted on reset:** the metric tracks "how often did this student get this word right across all encounters." Even after a reset, those encounters happened; the student did or didn't know the word. The mastery signal stays valid.
+
+**Verification deferred to counsellor:**
+1. Run the new migration in Supabase SQL Editor.
+2. As a student, take the same daily quiz 3 times. After attempt 3 the form auto-redirects to the attempt review with the answer key visible. Inline result on attempts 1 and 2 should show ✓/✗ but no correct option.
+3. Try the "Finish & reveal answers" button after attempt 1. It should jump to the review page with the answer key visible, and the dashboard should now show "View answers" instead of "Retake".
+4. As counsellor, open a student's attempt review → click **Reset (delete N attempts)** → confirm → student can retake from scratch.
+5. Progress page should show one row per quiz with the best score. Average for "daily" should reflect best-per-quiz, not all attempts.
+
+**Risks/caveats:**
+- A student who scores 5/5 on attempt 1 and clicks "Finish & reveal" gets the answer key, but the inline result already told them they got 5/5. Not a leak — they already knew.
+- A student who refreshes the result page mid-attempt loses the inline result (it's component state, not server-rendered). They have to revisit `/dashboard/attempts/{id}`. If still open, they'll see the locked stub. Acceptable.
+- `quiz_answers` rows cascade-delete on attempt delete (FK is `ON DELETE CASCADE`, verified in `db/schema.sql`). Reset is fully transactional.
+- One existing daily quiz attempt grandfathered in the DB will still count toward the 3-attempt cap once the migration runs (existing rows have `revealed=false` by default → not locked unless user already had ≥3 attempts, in which case they're now locked retroactively). Counsellor can reset any that are unfairly locked.
+
+---
+
+**2026-05-03 (Phase 6 follow-on #2 — Word Library + proctoring + attempt review)** — Counsellor wanted three things in one pass: (1) a "Library" tab so students can browse the full 150-day curriculum (not just today's lesson), with pagination and jump-to-page; (2) anti-tab-switch enforcement on quizzes and tests (browsers can't truly block this — chose warn+log: full-screen pause overlay + violation count posted with the attempt + counsellor-visible badge); (3) reviewable past attempts so both the student and the counsellor can click any submitted attempt and see every question with the student's answer, the correct answer, the marks awarded, and any LLM/counsellor feedback. Built:
+
+- **Schema** — `db/migrations/2026-05-add-attempt-tab-switches.sql` adds `quiz_attempts.tab_switches integer NOT NULL DEFAULT 0`. Idempotent. `db/schema.sql` mirrors it for fresh-DB rebuilds.
+- **Word library** — new `app/dashboard/library/page.tsx` (server component, `?day=N` clamped to 1–150) reuses `fetchLessonByDayNumber` from `lib/lessons.ts` and the existing `<LessonView>`. Header has prev/next + a "Jump to day" form (`library-controls.tsx`, client) + a collapsible `<details>` grid of all 150 days, each tagged with kind (L / R / PC / FM); current day highlighted in maroon, today (per `resolveTodayDayNumber`) highlighted in `bg-brand-soft`. Read-only — browsing here does **not** mark days complete or touch `lesson_views`. New "Word library" link added to the dashboard `<SiteHeader rightSlot>`.
+- **Proctoring** — new `components/proctored-form.tsx` (client) wraps any quiz/test form. Listens to `document.visibilitychange` and `window.blur` (only counts blur if also hidden, to avoid spurious select-dropdown false positives). On detection: increments a state counter, mounts a full-screen modal overlay that pauses interaction until "Resume" is clicked. Also installs a `beforeunload` listener so closing the tab triggers the browser's native "Leave site?" dialog. Posts the running count as a hidden `tab_switches` field on submit. Wrapped both `app/dashboard/quiz/quiz-form.tsx` and `app/dashboard/test/test-form.tsx`. Both server actions (`submitQuizAction`, `submitTestAction`) read `formData.get("tab_switches")`, parse + clamp to `[0, 9999]`, and write to `quiz_attempts.tab_switches`.
+- **Attempt review (shared component)** — new `components/attempt-review.tsx`. Pure presentational; takes `{ attempt, questions, answers }`. Renders header (title, kind, attempt number, score, status), then per-section blocks. Per question kind:
+  - **MCQ / reading_comp_mcq:** all options shown; student's pick gets a green ring (correct) or red ring (wrong); correct option always tagged "✓ correct". Reading-comp passages render once at the top of the section. If the answer key is a parser artifact (not a/b/c/d), shows a soft "graded by your counsellor" note instead of pretending to know the right answer.
+  - **fill_blank:** side-by-side "Your answer" (red/green tinted) vs "Correct".
+  - **match:** 3-column table with item / your match / correct match.
+  - **sentence_production / word_pair:** student's text in a quoted block; LLM/counsellor feedback in an amber panel below; "Pending grading" callout if `graded_by='pending'`.
+  Marks badge per question (`X / Y`) green if full marks, amber if partial, red if zero, amber "Pending" if not yet graded.
+- **Student route** — `app/dashboard/attempts/[id]/page.tsx`. Server component. Looks up the attempt; `notFound()` if `student_id !== auth.uid()` (so a student can't peek at another student's attempt by guessing the ID). Renders `<AttemptReview>` plus a back link to progress.
+- **Counsellor route** — `app/admin/students/[id]/attempts/[attemptId]/page.tsx`. Server component. Same `<AttemptReview>` plus a header strip with the student's name + email + a colour-coded tab-switch badge (green = clean, amber = 1-2, red = 3+). Auth: middleware already restricts `/admin/*` to counsellors; sanity-checks that `attempt.student_id === params.id`.
+- **Wiring** — `app/dashboard/progress/page.tsx`'s "Recent attempts" rows are now `<Link>`s to the student review route. `app/admin/students/[id]/page.tsx`'s attempt history rows are `<Link>`s to the counsellor review route, with an inline tab-switch badge when count > 0. Selected `quiz_attempts.tab_switches` in both queries.
+- **Docs** — README §5 (schema step) now lists both May 2026 migrations in order. README §10 documents `/dashboard/library`, the per-attempt review on both sides, and a new "Proctoring (anti-cheat on tests)" subsection that explains the warn+log policy and three caveats (DevTools doesn't trigger visibility loss; iOS Safari fires it aggressively; close-tab can't be blocked, only logged).
+
+**Verification deferred to counsellor:**
+1. Run `db/migrations/2026-05-add-attempt-tab-switches.sql` in Supabase SQL Editor.
+2. As a student, click **Word library** in the header. See pagination, "Jump to day" input, and the expandable 150-day grid. Try `?day=999` — clamps to 150.
+3. Start a daily quiz → switch tabs → see the "You left the test" overlay. Submit. Check Supabase `quiz_attempts.tab_switches` for the new row.
+4. From `/dashboard/progress`, click any attempt → land on the per-question review with green/red highlighting.
+5. As counsellor, open `/admin/students/{id}` → attempt rows are now clickable, with red "N leaves" badges where applicable. Click one → land on the same review with the student-name strip + colour-coded violation badge.
+
+**Risks/caveats** (also in README):
+- Page Visibility API doesn't fire when DevTools opens — but answer keys aren't in the client bundle anyway, so this is largely moot. Test-form page payload still strips `answer_key`. The *review* page does send the `answer_key` to the client, intentionally — the attempt is already submitted.
+- iOS Safari fires `visibilitychange` aggressively; counsellor should weight desktop counts more heavily.
+- `beforeunload` is unreliable on mobile; the count is the source of truth, the dialog is the deterrent.
+- `visibilitychange` doesn't fire on focus loss alone in some multi-monitor setups; the `blur` listener catches most cases (gated on `document.visibilityState === "hidden"` to suppress noise from form selects).
+
+**Open hand-off list (cumulative):**
+- ⏳ Real WGC logo asset → swap into `public/wgc-logo.svg`.
+- ⏳ Mobile QA on iPhone Safari + Android Chrome (now also covering `/dashboard/library`, the proctored test overlay, and the attempt-review pages).
+- ⏳ Google OAuth setup in Supabase per README §3.5.
+- ⏳ Migration #1 — `db/migrations/2026-05-add-student-grade-mobile.sql`.
+- ⏳ Migration #2 — `db/migrations/2026-05-add-attempt-tab-switches.sql` (NEW).
+- ⏳ First real student onboarded end-to-end through the Google flow.
+
+---
 
 **2026-05-01 (Phase 6 follow-on — Google sign-in + WGC brand)** — Counsellor decided to ship Google sign-in for students and replace the placeholder slate/blue palette with the Wallick Global Consulting brand (maroon, cream, italic-serif Playfair). Plan saved at `~/.claude/plans/i-want-google-sign-in-jaunty-scott.md`. Built:
 

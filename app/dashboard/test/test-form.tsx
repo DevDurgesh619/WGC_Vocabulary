@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { submitTestAction, type TestSubmitResult } from "./actions";
+import { ProctoredForm } from "@/components/proctored-form";
 
 export type ClientQuestion = {
   id: number;
@@ -53,6 +54,7 @@ export function TestForm({
       }}
       className="space-y-10"
     >
+      <ProctoredForm>
       <input type="hidden" name="quiz_id" value={quizId} />
       <input type="hidden" name="day_id" value={dayId} />
       <input type="hidden" name="quiz_kind" value={quizKind} />
@@ -72,6 +74,7 @@ export function TestForm({
           {pending ? "Submitting..." : "Submit test"}
         </button>
       </div>
+      </ProctoredForm>
     </form>
   );
 }
